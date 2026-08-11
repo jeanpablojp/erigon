@@ -348,7 +348,7 @@ func RunCaplinService(ctx context.Context, engine execution_client.ExecutionEngi
 	attestationProducer := attestation_producer.New(ctx, beaconConfig)
 
 	caplinFcuPath := path.Join(dirs.Tmp, "caplin-forkchoice")
-	if err = prepareForkChoiceDirectory(caplinFcuPath); err != nil {
+	if err := prepareForkChoiceDirectory(caplinFcuPath); err != nil {
 		return err
 	}
 	fcuFs := afero.NewBasePathFs(afero.NewOsFs(), caplinFcuPath)

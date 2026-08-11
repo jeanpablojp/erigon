@@ -17,6 +17,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -41,6 +42,7 @@ import (
 	"github.com/erigontech/erigon/cl/utils/bls"
 	"github.com/erigontech/erigon/cl/utils/eth_clock"
 	"github.com/erigontech/erigon/common"
+	"github.com/erigontech/erigon/common/log/v3"
 	"github.com/erigontech/erigon/db/kv/dbcfg"
 	"github.com/erigontech/erigon/db/kv/memdb"
 )
@@ -383,6 +385,15 @@ func TestEnvelopeResolutionTriggerRejectsValidSignatureFromWrongProposer(t *test
 	require.ErrorIs(t, service.authenticateEnvelopeResolutionTrigger(block), ErrInvalidSignature)
 }
 
+type attesterSlashingErrorStore struct {
+	forkchoice.ForkChoiceStorage
+	err error
+}
+
+func (s attesterSlashingErrorStore) OnAttesterSlashing(*cltypes.AttesterSlashing, bool) error {
+	return s.err
+}
+
 func setupBlockService(t *testing.T, ctrl *gomock.Controller) (BlockService, *synced_data.SyncedDataManager, *eth_clock.MockEthereumClock, *mock_services.ForkChoiceStorageMock) {
 	db := memdb.NewTestDB(t, dbcfg.ChainDB)
 	cfg := &clparams.MainnetBeaconConfig
@@ -500,6 +511,35 @@ func TestBlockServiceSuccess(t *testing.T) {
 	blocks[1].Block.Body.BlobKzgCommitments = solid.NewStaticListSSZ[*cltypes.KZGCommitment](100, 48)
 
 	require.NoError(t, blockService.ProcessMessage(context.Background(), nil, blocks[1]))
+}
+
+func TestImportBlockOperationsAttesterSlashingLogging(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantLogged bool
+	}{
+		{name: "ignored", err: forkchoice.ErrIgnore},
+		{name: "rejected", err: errors.New("invalid attester slashing"), wantLogged: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var output bytes.Buffer
+			logger := log.Root()
+			previousHandler := logger.GetHandler()
+			logger.SetHandler(log.StreamHandler(&output, log.LogfmtFormat()))
+			t.Cleanup(func() { logger.SetHandler(previousHandler) })
+
+			block := cltypes.NewSignedBeaconBlock(&clparams.MainnetBeaconConfig, clparams.Phase0Version)
+			block.Block.Body.AttesterSlashings.Append(&cltypes.AttesterSlashing{})
+			service := blockService{forkchoiceStore: attesterSlashingErrorStore{err: tc.err}}
+
+			service.importBlockOperations(block)
+
+			require.Equal(t, tc.wantLogged, bytes.Contains(output.Bytes(), []byte("bad attester slashing received")))
+		})
+	}
 }
 
 // ==================== GLOAS (EIP-7732/ePBS) Tests ====================

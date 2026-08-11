@@ -369,7 +369,7 @@ func (f *forkGraphDisk) PrepareEnvelopeOnDisk(blockRoot common.Hash, envelope *c
 			return nil, err
 		}
 	}
-	if err = syncRootDirectory(f.fs); err != nil {
+	if err := syncRootDirectory(f.fs); err != nil {
 		return nil, err
 	}
 	keepTemporary = true
